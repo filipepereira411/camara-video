@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Câmara Completa - Foto e Vídeo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin-top: 30px;
+            background-color: #f4f4f9;
+        }
+        .container {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-top: 20px;
+        }
+        video, canvas, img {
+            border: 2px solid #333;
+            border-radius: 8px;
+            background-color: #000;
+            max-width: 100%;
+            height: auto;
+        }
+        .controlo-painel {
+            margin: 20px auto;
+            padding: 15px;
+            background: #eee;
+            display: inline-block;
+            border-radius: 8px;
+        }
+        button {
+            padding: 10px 15px;
+            font-size: 14px;
+            margin: 5px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+        .btn-ligar { background-color: #28a745; color: white; }
+        .btn-desligar { background-color: #6c757d; color: white; }
+        .btn-foto { background-color: #007bff; color: white; }
+        .btn-gravar { background-color: #dc3545; color: white; }
+        .btn-parar-gravar { background-color: #ffc107; color: black; display: none; }
+        button:hover { opacity: 0.9; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; color: #666; }
+        .status { color: #dc3545; font-weight: bold; margin-top: 10px; min-height: 20px; }
+    </style>
+</head>
+<body>
+
+    <h1>Estúdio de Câmara HTML5</h1>
+    
+    <div class="controlo-painel">
+        <button class="btn-ligar" id="btnLigar" onclick="ligarCamara()">Ligar Câmara</button>
+        <button class="btn-desligar" id="btnDesligar" onclick="desligarCamara()" disabled>Desligar Câmara</button>
+        <button class="btn-foto" id="btnFoto" onclick="tirarFoto()" disabled>Tirar Foto</button>
+        <button class="btn-gravar" id="btnGravar" onclick="iniciarGravacao()" disabled>Gravar Vídeo</button>
+        <button class="btn-parar-gravar" id="btnPararGravar" onclick="pararGravacao()">Parar Gravação</button>
+        <div class="status" id="statusGravacao"></div>
+    </div>
+
+    <div class="container">
+        <div>
+            <h3>Direto (Câmara)</h3>
+            <video id="video" width="480" height="360" autoplay playsinline muted></video>
+        </div>
+        
+        <div>
+            <h3>Última Foto</h3>
+            <!-- O canvas processa a imagem estática, mas fica oculto -->
+            <canvas id="canvas" width="480" height="360" style="display:none;"></canvas>
+            <!-- Elemento visível onde a foto capturada será exibida -->
+            <img id="fotoResultado" width="480" height="360" src="data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='480' height='360'><rect width='480' height='360' fill='%23ccc'/><text x='50%27 y='50%27 font-family='Arial' font-size='20' fill='%23666' text-anchor='middle'>A foto aparecerá aqui</text></svg>" alt="Foto capturada">
+        </div>
+    </div>
+
+    <script>
+        let streamOriginal = null;
+        let mediaRecorder = null;
+        let fragmentosVideo = [];
+
+        const videoElemento = document.getElementById('video');
+        const canvasElemento = document.getElementById('canvas');
+        const fotoResultado = document.getElementById('fotoResultado');
+        const statusGravacao = document.getElementById('statusGravacao');
+
+        // Atalhos para os botões
+        const btnLigar = document.getElementById('btnLigar');
+        const btnDesligar = document.getElementById('btnDesligar');
+        const btnFoto = document.getElementById('btnFoto');
+        const btnGravar = document.getElementById('btnGravar');
+        const btnPararGravar = document.getElementById('btnPararGravar');
+
+        // 1. LIGAR CÂMARA (Agora também solicita permissão para o Áudio, necessário para o vídeo)
+        async function ligarCamara() {
+            try {
+                streamOriginal = await navigator.mediaDevices.getUserMedia({ 
+                    video: true, 
+                    audio: true // Ative para ter som no vídeo gravado
+                });
+                
+                videoElemento.srcObject = streamOriginal;
+                
+                // Atualiza o estado dos botões
+                btnLigar.disabled = true;
+                btnDesligar.disabled = false;
+                btnFoto.disabled = false;
+                btnGravar.disabled = false;
+            } catch (erro) {
+                console.error("Erro ao aceder aos dispositivos: ", erro);
+                alert("Não foi possível aceder à câmara/microfone. Garanta que deu permissões.");
+            }
+        }
+
+        // 2. DESLIGAR CÂMARA
+        function desligarCamara() {
+            if (streamOriginal) {
+                // Se estiver a gravar, para a gravação primeiro
+                if (mediaRecorder && mediaRecorder.state !== "inactive") {
+                    pararGravacao();
+                }
+
+                streamOriginal.getTracks().forEach(track => track.stop());
+                videoElemento.srcObject = null;
+                streamOriginal = null;
+
+                // Restaura os botões
+                btnLigar.disabled = false;
+                btnDesligar.disabled = true;
+                btnFoto.disabled = true;
+                btnGravar.disabled = true;
+                statusGravacao.innerText = "";
+            }
+        }
+
+        // 3. TIRAR FOTO (Captura o frame atual do vídeo no Canvas)
+        function tirarFoto() {
+            if (!streamOriginal) return;
+
+            const contexto = canvasElemento.getContext('2d');
+            // Desenha o frame atual do elemento <video> para dentro do <canvas>
+            contexto.drawImage(videoElemento, 0, 0, canvasElemento.width, canvasElemento.height);
+            
+            // Converte o desenho do canvas numa imagem real (base64)
+            const dadosImagem = canvasElemento.toDataURL('image/png');
+            fotoResultado.src = dadosImagem;
+        }
+
+        // 4. INICIAR GRAVAÇÃO DE VÍDEO
+        function iniciarGravacao() {
+            if (!streamOriginal) return;
+
+            fragmentosVideo = [];
+            
+            // Cria o gravador utilizando o fluxo da câmara
+            mediaRecorder = new MediaRecorder(streamOriginal);
+
+            // Evento disparado quando há dados de vídeo disponíveis
+            mediaRecorder.ondataavailable = function(evento) {
+                if (evento.data.size > 0) {
+                    fragmentosVideo.push(evento.data);
+                }
+            };
+
+            // Evento disparado quando a gravação é interrompida
+            mediaRecorder.onstop = function() {
+                // Cria um ficheiro único do tipo Blob com os fragmentos do vídeo (.webm ou .mp4 dependendo do navegador)
+                const videoBlob = new Blob(fragmentosVideo, { type: 'video/webm' });
+                const urlVideo = URL.createObjectURL(videoBlob);
+
+                // Cria um link temporário para descarregar o ficheiro automaticamente
+                const linkDownload = document.createElement('a');
+                linkDownload.href = urlVideo;
+                linkDownload.download = `gravacao_${new Date().getTime()}.webm`;
+                document.body.appendChild(linkDownload);
+                linkDownload.click();
+                document.body.removeChild(linkDownload);
+
+                statusGravacao.innerText = "Gravação concluída e guardada!";
+                setTimeout(() => statusGravacao.innerText = "", 3000);
+            };
+
+            // Inicia o processo de gravação
+            mediaRecorder.start();
+            
+            // Interface visual de gravação
+            statusGravacao.innerText = "REC 🔴 A gravar...";
+            btnGravar.style.display = "none";
+            btnPararGravar.style.display = "inline-block";
+            btnFoto.disabled = true;
+        }
+
+        // 5. PARAR GRAVAÇÃO
+        function pararGravacao() {
+            if (mediaRecorder && mediaRecorder.state !== "inactive") {
+                mediaRecorder.stop();
+                
+                // Restaura os controlos do painel
+                btnGravar.style.display = "inline-block";
+                btnPararGravar.style.display = "none";
+                btnFoto.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
